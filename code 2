@@ -1,0 +1,151 @@
+import os, sys, io
+import M5
+from M5 import *
+import time
+from hardware import RGB
+from machine import Pin
+
+rgb9 = None
+pir = None
+
+PIR_PIN = 1
+
+# 防误触发
+trigger_count = 0
+TRIGGER_THRESHOLD = 2  # 连续检测次数
+
+# 冷却时间
+COOLDOWN = 2000  # ms
+
+# ================== 显示 ==================
+
+def idle_screen():
+    global rgb9
+    M5.Lcd.fillScreen(0x6600cc)
+    M5.Lcd.setTextSize(3)
+    M5.Lcd.setTextColor(0xffffff, 0x6600cc)
+    M5.Lcd.setCursor(20, 30)
+    M5.Lcd.print("WILDGUARD")
+    M5.Lcd.setCursor(20, 70)
+    M5.Lcd.print("NO MOTION")
+    rgb9.fill_color(0x000020)  # 暗蓝待机
+
+def scanning_screen():
+    M5.Lcd.fillScreen(0x000000)
+    M5.Lcd.setTextSize(3)
+    M5.Lcd.setTextColor(0x00ffff, 0x000000)
+    M5.Lcd.setCursor(20, 30)
+    M5.Lcd.print("SCANNING...")
+
+def alarm_screen():
+    M5.Lcd.fillScreen(0x000000)
+    M5.Lcd.setTextSize(3)
+    M5.Lcd.setTextColor(0xff0000, 0x000000)
+    M5.Lcd.setCursor(20, 30)
+    M5.Lcd.print("ALERT!")
+    M5.Lcd.setCursor(20, 70)
+    M5.Lcd.print("MOTION!")
+
+# ================== 音效 ==================
+
+def siren_alarm():
+    for _ in range(3):
+
+        # 高频短促（刺耳）
+        for f in [1800, 2200, 2000]:
+            M5.Speaker.tone(f, 80)
+            time.sleep_ms(40)
+
+        time.sleep_ms(80)
+
+        # 低频长音（压迫）
+        M5.Speaker.tone(1200, 200)
+        time.sleep_ms(100)
+
+        # 不规则扰动
+        for f in [2000, 1500, 2300, 1700]:
+            M5.Speaker.tone(f, 60)
+            time.sleep_ms(30)
+
+        time.sleep_ms(120)
+# ================== 动画 ==================
+
+def scanning_animation():
+    scanning_screen()
+
+    for i in range(30):
+        M5.update()
+        rgb9.fill_color(0x000000)
+        rgb9.set_color(i, 0x0000ff)  # 蓝色扫描
+        M5.Speaker.tone(1800, 15)
+        time.sleep_ms(25)
+
+# ================== 主逻辑 ==================
+
+def scan_and_alarm():
+    global rgb9
+
+    scanning_animation()
+    alarm_screen()
+
+    # 报警阶段（灯 + 变频声音）
+    for _ in range(3):
+        rgb9.fill_color(0xff0000)
+        siren_alarm()
+        rgb9.fill_color(0x000000)
+        time.sleep_ms(100)
+
+    idle_screen()
+
+# ================== 初始化 ==================
+
+def setup():
+    global rgb9, pir
+
+    M5.begin()
+    Widgets.setRotation(1)
+    Widgets.fillScreen(0x000000)
+
+    rgb9 = RGB(io=9, n=30, type="SK6812")
+    rgb9.set_brightness(70)
+
+    M5.Speaker.begin()
+    M5.Speaker.setVolumePercentage(100)
+
+    pir = Pin(PIR_PIN, Pin.IN)
+
+    idle_screen()
+
+# ================== 循环 ==================
+
+def loop():
+    global trigger_count
+
+    M5.update()
+
+    if pir.value() == 1:
+        trigger_count += 1
+    else:
+        trigger_count = 0
+
+    # 达到阈值才触发（防误触发）
+    if trigger_count >= TRIGGER_THRESHOLD:
+        scan_and_alarm()
+        trigger_count = 0
+        time.sleep_ms(COOLDOWN)
+
+    time.sleep_ms(50)
+
+# ================== 主程序 ==================
+
+if __name__ == '__main__':
+    try:
+        setup()
+        while True:
+            loop()
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            from utility import print_error_msg
+            print_error_msg(e)
+        except ImportError:
+            print("error:", e)
